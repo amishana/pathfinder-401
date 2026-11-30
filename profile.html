@@ -477,7 +477,6 @@
       </div>`:''}
 
       ${renderPubs(pkg.publications?.records, pkg.publications?.views)}
-      ${renderAwards(pkg.awards)}
       ${renderHonors(pkg.honors)}
       ${renderPatents(pkg.patents_and_inventions)}
     `;
@@ -494,7 +493,6 @@
             <span class="link-type">${esc(linkSubtitle(l.link_type))}</span>
           </div>
         </a>`).join('')}</div>`:''}
-      ${renderFundingSummary(pkg.awards)}
     `;
 
     document.getElementById('profile-page').style.display='block';
