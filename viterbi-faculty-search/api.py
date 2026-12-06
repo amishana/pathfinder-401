@@ -20,6 +20,7 @@ import glob
 import json
 import os
 import sys
+import threading
 
 import psycopg
 from dotenv import load_dotenv
@@ -34,6 +35,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
 import cv_upload  # noqa: E402
+import scrape_profiles  # noqa: E402
 from load_db import load_one  # noqa: E402
 from search_db import search as run_search  # noqa: E402
 from structure_cv import CVError  # noqa: E402
@@ -233,7 +235,62 @@ def review_cv(draft_id: str):
 
 @app.post("/reviews/{draft_id}/approve")
 def review_approve(draft_id: str):
-    return _run(cv_upload.approve_draft, draft_id, model)
+    result = _run(cv_upload.approve_draft, draft_id, model)
+    faculty_id = result.get("faculty_id")
+    if faculty_id:
+        threading.Thread(target=_scrape_after_approve, args=(faculty_id,), daemon=True).start()
+    return result
+
+
+def _scrape_after_approve(faculty_id: str):
+    """Run the USC profile scraper for a newly approved faculty member in the background."""
+    try:
+        db_url = os.environ.get("DATABASE_URL")
+        if not db_url:
+            print(f"scrape {faculty_id}: DATABASE_URL not set, skipping")
+            return
+        with psycopg.connect(db_url, autocommit=True, prepare_threshold=None) as conn:
+            row = conn.execute(
+                "select canonical_name, usc_profile from faculty where faculty_id = %s", (faculty_id,)
+            ).fetchone()
+        if not row:
+            print(f"scrape {faculty_id}: not found in faculty table")
+            return
+        name, stored_url = row
+        url = stored_url or scrape_profiles.package_url(faculty_id)
+        html = None
+        if not url:
+            found = scrape_profiles.find_profile(name)
+            if found:
+                url, html = found
+                print(f"scrape {faculty_id} ({name}): found profile by search: {url}")
+        if not url:
+            print(f"scrape {faculty_id} ({name}): no USC profile found, skipping scrape")
+            return
+        data = scrape_profiles.scrape(url, html=html)
+        with psycopg.connect(db_url, autocommit=True, prepare_threshold=None) as conn:
+            scrape_profiles.save_to_db(conn, faculty_id, data)
+        scrape_profiles.save_snapshot(faculty_id, data)
+        found_fields = [k for k, v in data.items() if v]
+        print(f"scrape {faculty_id} ({name}): saved {', '.join(found_fields)}")
+
+        # add the USC profile URL to the package's links array if not already there
+        if data.get("usc_profile"):
+            with cv_upload.connect() as conn:
+                pkg = cv_upload.current_package(conn, faculty_id)
+            if pkg:
+                import copy
+                pkg = copy.deepcopy(pkg)
+                links = pkg.get("links") or []
+                already = any(l.get("link_type") == "official_profile" for l in links)
+                if not already:
+                    links.append({"link_type": "official_profile", "url": data["usc_profile"]})
+                    pkg["links"] = links
+                    with cv_upload.connect() as conn:
+                        load_one(conn, pkg, model)
+                    print(f"scrape {faculty_id} ({name}): added USC profile to package links")
+    except Exception as e:
+        print(f"scrape {faculty_id}: error (non-fatal): {e!r}")
 
 
 @app.post("/reviews/{draft_id}/reject")
