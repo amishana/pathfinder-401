@@ -25,7 +25,7 @@ arch -arm64 activate/bin/pip install -r requirements.txt
 
 # 4. Configure environment variables
 cp ../.env.example ../.env
-# Edit .env — fill in DATABASE_URL and OPENAI_API_KEY
+# Edit .env — fill in DATABASE_URL and USC_AI_GATEWAY_API_KEY
 
 # 5. Start the backend
 arch -arm64 activate/bin/python3 -m uvicorn api:app --reload
