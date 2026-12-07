@@ -9,3 +9,5 @@ openai
 python-dotenv
 pymupdf
 python-multipart
+requests
+beautifulsoup4
